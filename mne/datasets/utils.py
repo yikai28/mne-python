@@ -524,11 +524,17 @@ def _safe_extract_tar(tf, extract_path, members=None):
     tar_members = tf.getmembers() if members is None else members
     for member in tar_members:
         _validate_tar_member(extract_path, member)
-    # Re-validate each member immediately before extraction so symlinks created
-    # by earlier members in the archive are resolved on disk by realpath().
-    # Defer directory attributes (mode/mtime) until after children are
-    # extracted, matching TarFile.extractall() so read-only directories do not
-    # block child extraction.
+    if hasattr(tarfile, 'data_filter'):
+        try:
+            tf.extractall(path=extract_path, members=tar_members,
+                          filter='data')
+        except tarfile.FilterError as exc:
+            raise ValueError(
+                'Refusing to extract unsafe tar member: %s' % (exc,))
+        return
+    # Fallback for older Python versions without PEP 706 tarfile.data_filter:
+    # re-validate each member right before extraction and defer safe directory
+    # metadata (without chown or special mode bits) until after children exist.
     directories = []
     for member in tar_members:
         _validate_tar_member(extract_path, member)
@@ -539,10 +545,14 @@ def _safe_extract_tar(tf, extract_path, members=None):
             tf.extract(member, path=extract_path)
     directories.sort(key=lambda a: a.name, reverse=True)
     for tarinfo in directories:
-        dirpath = op.join(extract_path, tarinfo.name)
-        tf.chown(tarinfo, dirpath, numeric_owner=False)
-        tf.utime(tarinfo, dirpath)
-        tf.chmod(tarinfo, dirpath)
+        dirpath = _validate_extract_path(extract_path, tarinfo.name)
+        if op.islink(dirpath) or not op.isdir(dirpath):
+            continue
+        try:
+            tf.utime(tarinfo, dirpath)
+            os.chmod(dirpath, tarinfo.mode & 0o777)
+        except (OSError, tarfile.ExtractError):
+            pass
 
 
 def _extract(path, name, folder_path, archive_name, folder_orig, remove_dir):

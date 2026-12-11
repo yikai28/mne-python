@@ -249,7 +249,7 @@ def test_safe_extract_tar(tmpdir):
         l2.linkname = '..'
         tf.addfile(l2)
     with tarfile.open(chain_tar, 'r:gz') as tf:
-        with pytest.raises(ValueError, match='symlink outside destination'):
+        with pytest.raises(ValueError, match='Refusing to extract'):
             _safe_extract_tar(tf, dest)
 
     # Read-only directory listed before its child extracts cleanly
