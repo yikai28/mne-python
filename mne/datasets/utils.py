@@ -526,9 +526,23 @@ def _safe_extract_tar(tf, extract_path, members=None):
         _validate_tar_member(extract_path, member)
     # Re-validate each member immediately before extraction so symlinks created
     # by earlier members in the archive are resolved on disk by realpath().
+    # Defer directory attributes (mode/mtime) until after children are
+    # extracted, matching TarFile.extractall() so read-only directories do not
+    # block child extraction.
+    directories = []
     for member in tar_members:
         _validate_tar_member(extract_path, member)
-        tf.extract(member, path=extract_path)
+        if member.isdir():
+            directories.append(member)
+            tf.extract(member, path=extract_path, set_attrs=False)
+        else:
+            tf.extract(member, path=extract_path)
+    directories.sort(key=lambda a: a.name, reverse=True)
+    for tarinfo in directories:
+        dirpath = op.join(extract_path, tarinfo.name)
+        tf.chown(tarinfo, dirpath, numeric_owner=False)
+        tf.utime(tarinfo, dirpath)
+        tf.chmod(tarinfo, dirpath)
 
 
 def _extract(path, name, folder_path, archive_name, folder_orig, remove_dir):

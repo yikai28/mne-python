@@ -252,6 +252,21 @@ def test_safe_extract_tar(tmpdir):
         with pytest.raises(ValueError, match='symlink outside destination'):
             _safe_extract_tar(tf, dest)
 
+    # Read-only directory listed before its child extracts cleanly
+    ro_tar = op.join(str(tmpdir), 'ro_dir.tar.gz')
+    with tarfile.open(ro_tar, 'w:gz') as tf:
+        d = tarfile.TarInfo('ro_sub')
+        d.type = tarfile.DIRTYPE
+        d.mode = 0o555
+        tf.addfile(d)
+        child = tarfile.TarInfo('ro_sub/child.txt')
+        child.size = 2
+        tf.addfile(child, io.BytesIO(b'ok'))
+    with tarfile.open(ro_tar, 'r:gz') as tf:
+        _safe_extract_tar(tf, dest)
+    assert op.isfile(op.join(dest, 'ro_sub', 'child.txt'))
+    os.chmod(op.join(dest, 'ro_sub'), 0o755)
+
     # Device / FIFO member
     fifo_tar = op.join(str(tmpdir), 'fifo.tar.gz')
     with tarfile.open(fifo_tar, 'w:gz') as tf:
