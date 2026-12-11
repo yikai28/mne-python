@@ -41,12 +41,15 @@ class _SafeHTTPRedirectHandler(request.HTTPRedirectHandler):
             req, fp, code, msg, headers, newurl)
 
 
-_HTTP_OPENER = request.build_opener(_SafeHTTPRedirectHandler)
+def _build_http_opener():
+    """Build an HTTP opener honoring current environment proxy settings."""
+    return request.build_opener(_SafeHTTPRedirectHandler)
 
 
 def _get_http(url, temp_file_name, initial_size, timeout, verbose_bool):
     """Safely (resume a) download to a file from http(s)."""
     # Actually do the reading
+    opener = _build_http_opener()
     response = None
     extra = ''
     if initial_size > 0:
@@ -54,7 +57,7 @@ def _get_http(url, temp_file_name, initial_size, timeout, verbose_bool):
         req = request.Request(
             url, headers={'Range': 'bytes=%s-' % (initial_size,)})
         try:
-            response = _HTTP_OPENER.open(req, timeout=timeout)
+            response = opener.open(req, timeout=timeout)
             content_range = response.info().get('Content-Range', None)
             if (content_range is None or not content_range.startswith(
                     'bytes %s-' % (initial_size,))):
@@ -68,7 +71,7 @@ def _get_http(url, temp_file_name, initial_size, timeout, verbose_bool):
         else:
             extra = ', resuming at %s' % (sizeof_fmt(initial_size),)
     if response is None:
-        response = _HTTP_OPENER.open(request.Request(url), timeout=timeout)
+        response = opener.open(request.Request(url), timeout=timeout)
     with closing(response):
         raw_len = response.headers.get('Content-Length', '0').strip()
         try:

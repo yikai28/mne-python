@@ -10,7 +10,8 @@ import pytest
 
 from mne.utils import (_fetch_file, requires_good_network, catch_logging,
                        sizeof_fmt, hashfunc)
-from mne.utils.fetching import _SafeHTTPRedirectHandler, _url_to_local_path
+from mne.utils.fetching import (_SafeHTTPRedirectHandler, _url_to_local_path,
+                                _build_http_opener)
 
 
 @pytest.mark.timeout(60)
@@ -76,6 +77,17 @@ def test_safe_redirect_handler():
     redirected = handler.redirect_request(
         req, None, 302, 'Found', {}, 'https://example.com/end')
     assert redirected.full_url == 'https://example.com/end'
+
+
+def test_http_opener_respects_runtime_proxy(monkeypatch):
+    """Test that proxy env vars set after import are honored."""
+    monkeypatch.setenv('HTTPS_PROXY', 'http://proxy.example.com:8080')
+    opener = _build_http_opener()
+    proxy_handlers = [h for h in opener.handlers
+                      if isinstance(h, request.ProxyHandler)]
+    assert proxy_handlers
+    assert proxy_handlers[0].proxies.get('https') == (
+        'http://proxy.example.com:8080')
 
 
 def test_fetch_file_hash_cleanup_and_sha256(tmpdir):
