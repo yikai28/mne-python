@@ -458,6 +458,75 @@ def _download(path, url, archive_name, hash_, hash_type='md5'):
     return remove_archive, full_name
 
 
+def _validate_extract_path(extract_path, member_name):
+    """Ensure an archive member extracts strictly within extract_path."""
+    dest_real = op.realpath(extract_path)
+    if op.isabs(member_name) or member_name.startswith(('/', '\\')):
+        raise ValueError(
+            'Refusing to extract archive member with absolute path: %r'
+            % (member_name,))
+    target_real = op.realpath(op.join(dest_real, member_name))
+    try:
+        common = op.commonpath([dest_real, target_real])
+    except ValueError:
+        raise ValueError(
+            'Refusing to extract archive member outside destination: %r'
+            % (member_name,))
+    if common != dest_real:
+        raise ValueError(
+            'Refusing to extract archive member outside destination: %r'
+            % (member_name,))
+    return target_real
+
+
+def _validate_tar_member(extract_path, member):
+    """Validate a TarInfo member against path traversal and unsafe types."""
+    dest_real = op.realpath(extract_path)
+    if member.isdev():
+        raise ValueError(
+            'Refusing to extract device/FIFO member from archive: %r'
+            % (member.name,))
+    target_real = _validate_extract_path(dest_real, member.name)
+    if member.issym():
+        if op.isabs(member.linkname):
+            raise ValueError(
+                'Refusing to extract absolute symlink from archive: %r -> %r'
+                % (member.name, member.linkname))
+        link_target = op.realpath(
+            op.join(op.dirname(target_real), member.linkname))
+        try:
+            common = op.commonpath([dest_real, link_target])
+        except ValueError:
+            common = None
+        if common != dest_real:
+            raise ValueError(
+                'Refusing to extract symlink outside destination: %r -> %r'
+                % (member.name, member.linkname))
+    elif member.islnk():
+        _validate_extract_path(dest_real, member.linkname)
+    return target_real
+
+
+def _safe_extract_zip(zf, extract_path, members=None):
+    """Safely extract a ZipFile while preventing path traversal (Zip Slip)."""
+    names = zf.namelist() if members is None else members
+    for name in names:
+        _validate_extract_path(extract_path, name)
+    if members is None:
+        zf.extractall(extract_path)
+    else:
+        for name in members:
+            zf.extract(name, path=extract_path)
+
+
+def _safe_extract_tar(tf, extract_path, members=None):
+    """Safely extract a TarFile while preventing path traversal (Tar Slip)."""
+    tar_members = tf.getmembers() if members is None else members
+    for member in tar_members:
+        _validate_tar_member(extract_path, member)
+    tf.extractall(path=extract_path, members=tar_members)
+
+
 def _extract(path, name, folder_path, archive_name, folder_orig, remove_dir):
     if op.exists(folder_path) and remove_dir:
         logger.info('Removing old directory: %s' % (folder_path,))
@@ -491,14 +560,14 @@ def _extract(path, name, folder_path, archive_name, folder_orig, remove_dir):
         extract_path = path
     if archive_name.endswith('.zip'):
         with zipfile.ZipFile(archive_name, 'r') as ff:
-            ff.extractall(extract_path)
+            _safe_extract_zip(ff, extract_path)
     else:
         if archive_name.endswith('.bz2'):
             ext = 'bz2'
         else:
             ext = 'gz'
         with tarfile.open(archive_name, 'r:%s' % ext) as tf:
-            tf.extractall(path=extract_path)
+            _safe_extract_tar(tf, extract_path)
 
     if folder_orig is not None:
         shutil.move(op.join(path, folder_orig), folder_path)
@@ -816,7 +885,6 @@ def _manifest_check_download(manifest_path, destination, url, hash_):
                 if len(missing):
                     raise RuntimeError('Zip file did not have correct names:'
                                        '\n%s' % ('\n'.join(missing)))
-                for name in need:
-                    ff.extract(name, path=destination)
+                _safe_extract_zip(ff, destination, members=need)
         logger.info('Successfully extracted %d file%s'
                     % (len(need), _pl(need)))

@@ -412,6 +412,14 @@ def hashfunc(fname, block_size=1048576, hash_type="md5"):  # 2 ** 20
         hasher = hashlib.md5()
     elif hash_type == "sha1":
         hasher = hashlib.sha1()
+    elif hash_type == "sha256":
+        hasher = hashlib.sha256()
+    elif hash_type == "sha512":
+        hasher = hashlib.sha512()
+    else:
+        raise ValueError(
+            'Unsupported hash_type %r; must be one of '
+            '"md5", "sha1", "sha256", or "sha512".' % (hash_type,))
     with open(fname, 'rb') as fid:
         while True:
             data = fid.read(block_size)

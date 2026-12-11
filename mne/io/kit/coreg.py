@@ -15,6 +15,43 @@ from .constants import KIT
 from .._digitization import _read_dig_points
 
 
+_SAFE_PICKLE_GLOBALS = {
+    ('builtins', 'dict'),
+    ('builtins', 'list'),
+    ('builtins', 'tuple'),
+    ('builtins', 'set'),
+    ('builtins', 'frozenset'),
+    ('builtins', 'str'),
+    ('builtins', 'bytes'),
+    ('builtins', 'bytearray'),
+    ('builtins', 'int'),
+    ('builtins', 'float'),
+    ('builtins', 'bool'),
+    ('builtins', 'complex'),
+    ('builtins', 'slice'),
+    ('_codecs', 'encode'),
+    ('codecs', 'encode'),
+    ('numpy', 'ndarray'),
+    ('numpy', 'dtype'),
+    ('numpy.core.multiarray', '_reconstruct'),
+    ('numpy.core.multiarray', 'scalar'),
+    ('numpy.core.numeric', '_frombuffer'),
+    ('numpy._core.multiarray', '_reconstruct'),
+    ('numpy._core.multiarray', 'scalar'),
+    ('numpy._core.numeric', '_frombuffer'),
+}
+
+
+class _RestrictedUnpickler(pickle.Unpickler):
+    """Unpickler restricted to safe primitives and NumPy arrays."""
+
+    def find_class(self, module, name):
+        if (module, name) in _SAFE_PICKLE_GLOBALS:
+            return super().find_class(module, name)
+        raise pickle.UnpicklingError(
+            'Refusing to unpickle disallowed global %s.%s' % (module, name))
+
+
 def read_mrk(fname):
     r"""Marker Point Extraction in MEG space directly from sqd.
 
@@ -48,7 +85,7 @@ def read_mrk(fname):
         mrk_points = _read_dig_points(fname, unit='m')
     elif ext == '.pickled':
         with open(fname, 'rb') as fid:
-            food = pickle.load(fid)
+            food = _RestrictedUnpickler(fid).load()
         try:
             mrk_points = food['mrk']
         except Exception:
