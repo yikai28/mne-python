@@ -1,6 +1,8 @@
+import io
 import os
 from os import path as op
 import shutil
+import tarfile
 import zipfile
 import sys
 
@@ -9,7 +11,8 @@ import pytest
 from mne import datasets, read_labels_from_annot, write_labels_to_annot
 from mne.datasets import testing
 from mne.datasets._fsaverage.base import _set_montage_coreg_path
-from mne.datasets.utils import _manifest_check_download
+from mne.datasets.utils import (_manifest_check_download, _safe_extract_zip,
+                                _safe_extract_tar)
 
 from mne.utils import (run_tests_if_main, requires_good_network, modified_env,
                        get_subjects_dir, ArgvSetter, _pl, use_log_level,
@@ -151,6 +154,133 @@ def test_manifest_check_download(tmpdir, n_have, monkeypatch):
     assert op.isdir(destination)
     for fname in _zip_fnames:
         assert op.isfile(op.join(destination, fname))
+
+
+def test_safe_extract_zip(tmpdir):
+    """Test Zip Slip path traversal protection."""
+    dest = op.join(str(tmpdir), 'dest')
+    os.makedirs(dest)
+
+    # Valid archive extracts normally
+    good_zip = op.join(str(tmpdir), 'good.zip')
+    with zipfile.ZipFile(good_zip, 'w') as zf:
+        zf.writestr('sub/ok.txt', b'hello')
+    with zipfile.ZipFile(good_zip, 'r') as zf:
+        _safe_extract_zip(zf, dest)
+    assert op.isfile(op.join(dest, 'sub', 'ok.txt'))
+
+    # Traversal and absolute paths are rejected before extraction
+    for bad_name in ('../evil.txt', 'sub/../../evil.txt', '/tmp/evil.txt'):
+        bad_zip = op.join(str(tmpdir), 'bad.zip')
+        with zipfile.ZipFile(bad_zip, 'w') as zf:
+            zf.writestr(bad_name, b'pwned')
+        with zipfile.ZipFile(bad_zip, 'r') as zf:
+            with pytest.raises(ValueError, match='Refusing to extract'):
+                _safe_extract_zip(zf, dest)
+        assert not op.exists(op.join(str(tmpdir), 'evil.txt'))
+
+
+def test_safe_extract_tar(tmpdir):
+    """Test Tar Slip, unsafe symlink/hardlink, and device protection."""
+    dest = op.join(str(tmpdir), 'dest')
+    os.makedirs(dest)
+
+    # Valid archive with normal file and intra-destination symlink
+    good_tar = op.join(str(tmpdir), 'good.tar.gz')
+    with tarfile.open(good_tar, 'w:gz') as tf:
+        info = tarfile.TarInfo('sub/ok.txt')
+        data = b'hello'
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+        link = tarfile.TarInfo('sub/link.txt')
+        link.type = tarfile.SYMTYPE
+        link.linkname = 'ok.txt'
+        tf.addfile(link)
+        nested = tarfile.TarInfo('sub/deep/rel_link.txt')
+        nested.type = tarfile.SYMTYPE
+        nested.linkname = '../ok.txt'
+        tf.addfile(nested)
+    with tarfile.open(good_tar, 'r:gz') as tf:
+        _safe_extract_tar(tf, dest)
+    assert op.isfile(op.join(dest, 'sub', 'ok.txt'))
+    assert op.isfile(op.join(dest, 'sub', 'deep', 'rel_link.txt'))
+
+    # Path traversal member
+    bad_tar = op.join(str(tmpdir), 'traversal.tar.gz')
+    with tarfile.open(bad_tar, 'w:gz') as tf:
+        info = tarfile.TarInfo('../evil.txt')
+        info.size = 3
+        tf.addfile(info, io.BytesIO(b'bad'))
+    with tarfile.open(bad_tar, 'r:gz') as tf:
+        with pytest.raises(ValueError, match='Refusing to extract'):
+            _safe_extract_tar(tf, dest)
+    assert not op.exists(op.join(str(tmpdir), 'evil.txt'))
+
+    # Escaping relative symlink
+    sym_tar = op.join(str(tmpdir), 'sym.tar.gz')
+    with tarfile.open(sym_tar, 'w:gz') as tf:
+        link = tarfile.TarInfo('sub/escape')
+        link.type = tarfile.SYMTYPE
+        link.linkname = '../../outside'
+        tf.addfile(link)
+    with tarfile.open(sym_tar, 'r:gz') as tf:
+        with pytest.raises(ValueError, match='symlink outside destination'):
+            _safe_extract_tar(tf, dest)
+
+    # Absolute symlink
+    abs_sym_tar = op.join(str(tmpdir), 'abs_sym.tar.gz')
+    with tarfile.open(abs_sym_tar, 'w:gz') as tf:
+        link = tarfile.TarInfo('abs_escape')
+        link.type = tarfile.SYMTYPE
+        link.linkname = '/etc/passwd'
+        tf.addfile(link)
+    with tarfile.open(abs_sym_tar, 'r:gz') as tf:
+        with pytest.raises(ValueError, match='absolute symlink'):
+            _safe_extract_tar(tf, dest)
+
+    # Chained symlink traversal (second symlink escapes via first symlink)
+    chain_tar = op.join(str(tmpdir), 'chain_sym.tar.gz')
+    with tarfile.open(chain_tar, 'w:gz') as tf:
+        d = tarfile.TarInfo('sub2')
+        d.type = tarfile.DIRTYPE
+        d.mode = 0o755
+        tf.addfile(d)
+        l1 = tarfile.TarInfo('sub2/up')
+        l1.type = tarfile.SYMTYPE
+        l1.linkname = '..'
+        tf.addfile(l1)
+        l2 = tarfile.TarInfo('sub2/up/escape2')
+        l2.type = tarfile.SYMTYPE
+        l2.linkname = '..'
+        tf.addfile(l2)
+    with tarfile.open(chain_tar, 'r:gz') as tf:
+        with pytest.raises(ValueError, match='Refusing to extract'):
+            _safe_extract_tar(tf, dest)
+
+    # Read-only directory listed before its child extracts cleanly
+    ro_tar = op.join(str(tmpdir), 'ro_dir.tar.gz')
+    with tarfile.open(ro_tar, 'w:gz') as tf:
+        d = tarfile.TarInfo('ro_sub')
+        d.type = tarfile.DIRTYPE
+        d.mode = 0o555
+        tf.addfile(d)
+        child = tarfile.TarInfo('ro_sub/child.txt')
+        child.size = 2
+        tf.addfile(child, io.BytesIO(b'ok'))
+    with tarfile.open(ro_tar, 'r:gz') as tf:
+        _safe_extract_tar(tf, dest)
+    assert op.isfile(op.join(dest, 'ro_sub', 'child.txt'))
+    os.chmod(op.join(dest, 'ro_sub'), 0o755)
+
+    # Device / FIFO member
+    fifo_tar = op.join(str(tmpdir), 'fifo.tar.gz')
+    with tarfile.open(fifo_tar, 'w:gz') as tf:
+        dev = tarfile.TarInfo('myfifo')
+        dev.type = tarfile.FIFOTYPE
+        tf.addfile(dev)
+    with tarfile.open(fifo_tar, 'r:gz') as tf:
+        with pytest.raises(ValueError, match='device/FIFO'):
+            _safe_extract_tar(tf, dest)
 
 
 run_tests_if_main()

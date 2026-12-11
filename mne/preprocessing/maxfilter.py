@@ -5,6 +5,8 @@
 # License: BSD (3-clause)
 
 import os
+import shlex
+import subprocess
 
 from ..bem import fit_sphere_to_headshape
 from ..io import read_raw_fif
@@ -122,74 +124,79 @@ def apply_maxfilter(in_fname, out_fname, origin=None, frame='device',
     if not isinstance(origin, str):
         origin = '%0.1f %0.1f %0.1f' % (origin[0], origin[1], origin[2])
 
-    # format command
-    cmd = ('maxfilter -f %s -o %s -frame %s -origin %s '
-           % (in_fname, out_fname, frame, origin))
+    # format command as argument list to avoid shell injection
+    cmd = ['maxfilter', '-f', str(in_fname), '-o', str(out_fname),
+           '-frame', str(frame), '-origin']
+    cmd.extend(origin.split())
 
     if bad is not None:
         # format the channels
         if not isinstance(bad, list):
             bad = bad.split()
         bad = map(str, bad)
-        bad_logic = [ch[3:] if ch.startswith('MEG') else ch for ch in bad]
-        bad_str = ' '.join(bad_logic)
+        bad_logic = [ch[3:].strip() if ch.startswith('MEG') else ch.strip()
+                     for ch in bad]
+        bad_logic = [ch for ch in bad_logic if ch]
+        cmd.append('-bad')
+        cmd.extend(bad_logic)
 
-        cmd += '-bad %s ' % bad_str
-
-    cmd += '-autobad %s ' % autobad
+    cmd.extend(['-autobad', str(autobad)])
 
     if skip is not None:
+        cmd.append('-skip')
         if isinstance(skip, list):
-            skip = ' '.join(['%0.3f %0.3f' % (s[0], s[1]) for s in skip])
-        cmd += '-skip %s ' % skip
+            for s in skip:
+                cmd.extend(['%0.3f' % s[0], '%0.3f' % s[1]])
+        else:
+            cmd.extend(str(skip).split())
 
     if force:
-        cmd += '-force '
+        cmd.append('-force')
 
     if st:
-        cmd += '-st '
-        cmd += ' %d ' % st_buflen
-        cmd += '-corr %0.4f ' % st_corr
+        cmd.extend(['-st', '%d' % st_buflen, '-corr', '%0.4f' % st_corr])
 
     if mv_trans is not None:
-        cmd += '-trans %s ' % mv_trans
+        cmd.extend(['-trans', str(mv_trans)])
 
     if mv_comp:
-        cmd += '-movecomp '
+        cmd.append('-movecomp')
         if mv_comp == 'inter':
-            cmd += ' inter '
+            cmd.append('inter')
 
         if mv_headpos:
-            cmd += '-headpos '
+            cmd.append('-headpos')
 
         if mv_hp is not None:
-            cmd += '-hp %s ' % mv_hp
+            cmd.extend(['-hp', str(mv_hp)])
 
         if mv_hpisubt is not None:
-            cmd += 'hpisubt %s ' % mv_hpisubt
+            cmd.extend(['hpisubt', str(mv_hpisubt)])
 
         if mv_hpicons:
-            cmd += '-hpicons '
+            cmd.append('-hpicons')
 
     if linefreq is not None:
-        cmd += '-linefreq %d ' % linefreq
+        cmd.extend(['-linefreq', '%d' % linefreq])
 
     if cal is not None:
-        cmd += '-cal %s ' % cal
+        cmd.extend(['-cal', str(cal)])
 
     if ctc is not None:
-        cmd += '-ctc %s ' % ctc
+        cmd.extend(['-ctc', str(ctc)])
 
-    cmd += mx_args
+    if mx_args:
+        cmd.extend(shlex.split(mx_args))
 
     if overwrite and os.path.exists(out_fname):
         os.remove(out_fname)
 
-    logger.info('Running MaxFilter: %s ' % cmd)
+    cmd_str = ' '.join(shlex.quote(arg) for arg in cmd)
+    logger.info('Running MaxFilter: %s ' % cmd_str)
     if os.getenv('_MNE_MAXFILTER_TEST', '') != 'true':  # fake maxfilter
-        st = os.system(cmd)
+        st = subprocess.call(cmd)
     else:
-        print(cmd)  # we can check the output
+        print(cmd_str)  # we can check the output
         st = 0
     if st != 0:
         raise RuntimeError('MaxFilter returned non-zero exit status %d' % st)

@@ -8,7 +8,7 @@ import tarfile
 import os.path as op
 import os
 from ...utils import _fetch_file, verbose, _check_option
-from ..utils import _get_path, logger, _do_path_update
+from ..utils import _get_path, logger, _do_path_update, _validate_tar_member
 
 
 @verbose
@@ -83,11 +83,11 @@ def data_path(dataset='evoked', path=None, force_update=False,
                 # strip the leading dirname 'hf_sef/' from the archive paths
                 # this should be fixed when making next version of archives
                 member.name = member.name[7:]
+                fn_full = _validate_tar_member(destdir, member)
                 try:
                     tar.extract(member, destdir)
                 except IOError:
                     # check whether file exists but could not be overwritten
-                    fn_full = op.join(destdir, member.name)
                     if op.isfile(fn_full):
                         os.remove(fn_full)
                         tar.extract(member, destdir)

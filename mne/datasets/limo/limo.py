@@ -14,7 +14,7 @@ from ...channels import make_standard_montage
 from ...epochs import EpochsArray
 from ...io.meas_info import create_info
 from ...utils import _fetch_file, _check_pandas_installed, verbose
-from ..utils import _get_path, _do_path_update
+from ..utils import _get_path, _do_path_update, _safe_extract_zip
 
 # root url for LIMO files
 root_url = 'https://files.de-1.osf.io/v1/resources/52rea/providers/osfstorage/'
@@ -124,10 +124,9 @@ def data_path(subject, path=None, force_update=False, update_path=None,
                 files = [op.join(limo_dir, file) for file in z1.namelist()]
                 stdout.write('Decompressing %g files from\n'
                              '"%s" ...' % (len(files), destination))
-                z1.extractall(op.join(limo_dir, subject_id))
+                _safe_extract_zip(z1, op.join(limo_dir, subject_id))
                 stdout.write(' [done]\n')
-                z1.close()
-                os.remove(destination)
+            os.remove(destination)
 
     # update path if desired
     _do_path_update(path, update_path, key, name)

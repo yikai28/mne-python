@@ -31,15 +31,29 @@ def test_io_mrk():
     pts_2 = read_mrk(path)
     assert_array_equal(pts, pts_2, "read/write mrk to text")
 
-    # pickle
+    # pickle across protocols
     fname = os.path.join(tempdir, 'mrk.pickled')
-    with open(fname, 'wb') as fid:
-        pickle.dump(dict(mrk=pts), fid)
-    pts_2 = read_mrk(fname)
-    assert_array_equal(pts_2, pts, "pickle mrk")
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        with open(fname, 'wb') as fid:
+            pickle.dump(dict(mrk=pts), fid, protocol=protocol)
+        pts_2 = read_mrk(fname)
+        assert_array_equal(pts_2, pts, "pickle mrk")
     with open(fname, 'wb') as fid:
         pickle.dump(dict(), fid)
     pytest.raises(ValueError, read_mrk, fname)
+
+    # malicious pickle payload must be rejected without executing
+    executed = []
+
+    class _Exploit(object):
+        def __reduce__(self):
+            return (os.system, ('echo pwned',))
+
+    with open(fname, 'wb') as fid:
+        pickle.dump(_Exploit(), fid)
+    with pytest.raises(pickle.UnpicklingError, match='disallowed global'):
+        read_mrk(fname)
+    assert not executed
 
     # unsupported extension
     pytest.raises(ValueError, read_mrk, "file.ext")
