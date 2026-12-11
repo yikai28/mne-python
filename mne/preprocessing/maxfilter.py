@@ -134,7 +134,9 @@ def apply_maxfilter(in_fname, out_fname, origin=None, frame='device',
         if not isinstance(bad, list):
             bad = bad.split()
         bad = map(str, bad)
-        bad_logic = [ch[3:] if ch.startswith('MEG') else ch for ch in bad]
+        bad_logic = [ch[3:].strip() if ch.startswith('MEG') else ch.strip()
+                     for ch in bad]
+        bad_logic = [ch for ch in bad_logic if ch]
         cmd.append('-bad')
         cmd.extend(bad_logic)
 

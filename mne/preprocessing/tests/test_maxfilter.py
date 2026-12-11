@@ -56,3 +56,25 @@ def test_apply_maxfilter_no_shell_injection(tmpdir, monkeypatch):
     assert apply_maxfilter(evil_in, evil_out, origin=[0., 0., 40.],
                            overwrite=False) == '0.0 0.0 40.0'
     assert not op.exists(sentinel)
+
+
+def test_apply_maxfilter_bad_channel_parsing(tmpdir, monkeypatch):
+    """Test bad channel parsing with spaces in 'MEG 0111' names."""
+    calls = []
+    monkeypatch.setattr(subprocess, 'call',
+                        lambda cmd, *a, **kw: calls.append(cmd) or 0)
+    monkeypatch.delenv('_MNE_MAXFILTER_TEST', raising=False)
+
+    in_f = op.join(str(tmpdir), 'in.fif')
+    out_f = op.join(str(tmpdir), 'out.fif')
+
+    apply_maxfilter(in_f, out_f, origin=[0., 0., 40.],
+                    bad='MEG 0111 MEG 0121', overwrite=False)
+    apply_maxfilter(in_f, out_f, origin=[0., 0., 40.],
+                    bad=['MEG 0111', 'MEG0121', '0131'], overwrite=False)
+
+    for cmd, expected in zip(calls, (['0111', '0121'],
+                                     ['0111', '0121', '0131'])):
+        idx = cmd.index('-bad')
+        auto_idx = cmd.index('-autobad')
+        assert cmd[idx + 1:auto_idx] == expected
