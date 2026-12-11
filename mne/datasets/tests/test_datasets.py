@@ -233,6 +233,25 @@ def test_safe_extract_tar(tmpdir):
         with pytest.raises(ValueError, match='absolute symlink'):
             _safe_extract_tar(tf, dest)
 
+    # Chained symlink traversal (second symlink escapes via first symlink)
+    chain_tar = op.join(str(tmpdir), 'chain_sym.tar.gz')
+    with tarfile.open(chain_tar, 'w:gz') as tf:
+        d = tarfile.TarInfo('sub2')
+        d.type = tarfile.DIRTYPE
+        d.mode = 0o755
+        tf.addfile(d)
+        l1 = tarfile.TarInfo('sub2/up')
+        l1.type = tarfile.SYMTYPE
+        l1.linkname = '..'
+        tf.addfile(l1)
+        l2 = tarfile.TarInfo('sub2/up/escape2')
+        l2.type = tarfile.SYMTYPE
+        l2.linkname = '..'
+        tf.addfile(l2)
+    with tarfile.open(chain_tar, 'r:gz') as tf:
+        with pytest.raises(ValueError, match='symlink outside destination'):
+            _safe_extract_tar(tf, dest)
+
     # Device / FIFO member
     fifo_tar = op.join(str(tmpdir), 'fifo.tar.gz')
     with tarfile.open(fifo_tar, 'w:gz') as tf:

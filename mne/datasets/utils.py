@@ -524,7 +524,11 @@ def _safe_extract_tar(tf, extract_path, members=None):
     tar_members = tf.getmembers() if members is None else members
     for member in tar_members:
         _validate_tar_member(extract_path, member)
-    tf.extractall(path=extract_path, members=tar_members)
+    # Re-validate each member immediately before extraction so symlinks created
+    # by earlier members in the archive are resolved on disk by realpath().
+    for member in tar_members:
+        _validate_tar_member(extract_path, member)
+        tf.extract(member, path=extract_path)
 
 
 def _extract(path, name, folder_path, archive_name, folder_orig, remove_dir):
