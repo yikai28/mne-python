@@ -196,9 +196,14 @@ def test_safe_extract_tar(tmpdir):
         link.type = tarfile.SYMTYPE
         link.linkname = 'ok.txt'
         tf.addfile(link)
+        nested = tarfile.TarInfo('sub/deep/rel_link.txt')
+        nested.type = tarfile.SYMTYPE
+        nested.linkname = '../ok.txt'
+        tf.addfile(nested)
     with tarfile.open(good_tar, 'r:gz') as tf:
         _safe_extract_tar(tf, dest)
     assert op.isfile(op.join(dest, 'sub', 'ok.txt'))
+    assert op.isfile(op.join(dest, 'sub', 'deep', 'rel_link.txt'))
 
     # Path traversal member
     bad_tar = op.join(str(tmpdir), 'traversal.tar.gz')

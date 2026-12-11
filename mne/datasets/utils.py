@@ -519,18 +519,22 @@ def _safe_extract_zip(zf, extract_path, members=None):
             zf.extract(name, path=extract_path)
 
 
+def _tar_member_filter(member, dest_path):
+    """Validate and sanitize a TarInfo member during extraction."""
+    _validate_tar_member(dest_path, member)
+    return member.replace(
+        uid=None, gid=None, uname=None, gname=None,
+        mode=member.mode & 0o777, deep=False)
+
+
 def _safe_extract_tar(tf, extract_path, members=None):
     """Safely extract a TarFile while preventing path traversal (Tar Slip)."""
     tar_members = tf.getmembers() if members is None else members
     for member in tar_members:
         _validate_tar_member(extract_path, member)
     if hasattr(tarfile, 'data_filter'):
-        try:
-            tf.extractall(path=extract_path, members=tar_members,
-                          filter='data')
-        except tarfile.FilterError as exc:
-            raise ValueError(
-                'Refusing to extract unsafe tar member: %s' % (exc,))
+        tf.extractall(path=extract_path, members=tar_members,
+                      filter=_tar_member_filter)
         return
     # Fallback for older Python versions without PEP 706 tarfile.data_filter:
     # re-validate each member right before extraction and defer safe directory
